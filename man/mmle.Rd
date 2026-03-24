@@ -8,6 +8,8 @@ mmle(
   X,
   cov_row_init = NULL,
   cov_col_init = NULL,
+  weight_mat_row = NULL,
+  weight_mat_col = NULL,
   diag = "none",
   max_iter = 100L,
   lambda = 0,
@@ -18,9 +20,13 @@ mmle(
 \arguments{
 \item{X}{a 3d array of dimension \eqn{(p,q,n)}, containing \eqn{n} matrix-variate samples of \eqn{p} rows and \eqn{q} columns in each slice.}
 
-\item{cov_row_init}{matrix. Initial \code{cov_row} \eqn{p \times p} matrix. Identity by default.}
+\item{cov_row_init}{matrix. Initial \code{cov_row} \eqn{p \times p} matrix, must be a positive definite symmetric matrix. Identity by default.}
 
-\item{cov_col_init}{matrix. Initial \code{cov_col} \eqn{p \times p} matrix. Identity by default.}
+\item{cov_col_init}{matrix. Initial \code{cov_col} \eqn{p \times p} matrix, must be a positive definite symmetric matrix. Identity by default.}
+
+\item{weight_mat_row}{\eqn{p \times p} matrix. Weights applied to \code{cov_row} by elementwise multiplication, must be a positive definite symmetric matrix. \code{NULL} by default and not used.}
+
+\item{weight_mat_col}{\eqn{q \times q} matrix. Weights applied to \code{cov_col} by elementwise multiplication, must be a positive definite symmetric matrix. \code{NULL} by default and not used.}
 
 \item{diag}{Character. If "none" (default) all entries of \code{cov_row} and \code{cov_col} are estimated. If either "both", "row", or "col" only the diagonal entries of the respective matrices are estimated.}
 

@@ -1,7 +1,7 @@
 Package: robustmatrix
 Type: Package
 Title: Robust Matrix-Variate Parameter Estimation
-Version: 0.1.4
+Version: 0.1.5
 Authors@R: 
    c(
    person(given = "Marcus", family = "Mayrhofer", email = "marcus.mayrhofer@tuwien.ac.at", role = c("aut", "cre")),
@@ -13,11 +13,11 @@ Description: Robust covariance estimation for matrix-valued data and data with K
 License: GPL-3
 Encoding: UTF-8
 LazyData: true
-LinkingTo: Rcpp, RcppArmadillo,
+LinkingTo: Rcpp, RcppArmadillo, RcppProgress
 Imports: Rcpp, stats, Rdpack
 Suggests: knitr, rmarkdown, roxygen2, gridExtra, dplyr, forcats,
         ggnewscale, ggplot2, ggrepel, tibble, tidyr
-RoxygenNote: 7.3.2
+RoxygenNote: 7.3.3
 Repository: CRAN
 RdMacros: Rdpack
 VignetteBuilder: knitr

@@ -4,7 +4,7 @@
 \alias{rmatnorm}
 \title{Simulate from a Matrix Normal Distribution}
 \usage{
-rmatnorm(n, mu = NULL, cov_row, cov_col)
+rmatnorm(n, mu = NULL, cov_row, cov_col, sqrt = FALSE)
 }
 \arguments{
 \item{n}{the number of samples required.}
@@ -14,6 +14,9 @@ rmatnorm(n, mu = NULL, cov_row, cov_col)
 \item{cov_row}{a \eqn{p \times p} positive-definite symmetric matrix specifying the rowwise covariance matrix}
 
 \item{cov_col}{a \eqn{q \times q} positive-definite symmetric matrix specifying the columnwise covariance matrix}
+
+\item{sqrt}{Logical. FALSE by default.
+If TRUE \code{cov_row} and \code{cov_col} are supposed to contain the square root of the rowwise and columnwise covariance matrices, respectively.}
 }
 \value{
 If \eqn{n = 1} a matrix with \eqn{p} rows and \eqn{q} columns, o

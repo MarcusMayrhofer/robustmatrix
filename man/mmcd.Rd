@@ -10,6 +10,8 @@ mmcd(
   alpha = 0.5,
   cov_row_init = NULL,
   cov_col_init = NULL,
+  weight_mat_row = NULL,
+  weight_mat_col = NULL,
   diag = "none",
   lambda = 0,
   max_iter_cstep = 100L,
@@ -22,7 +24,8 @@ mmcd(
   reweight = TRUE,
   scale_consistency = "quant",
   outlier_quant = 0.975,
-  nthreads = 1L
+  nthreads = 1L,
+  display_progress = FALSE
 )
 }
 \arguments{
@@ -32,9 +35,13 @@ mmcd(
 
 \item{alpha}{numeric parameter between 0.5 (default) and 1. Controls the size \eqn{h \approx alpha * n} of the h-subset over which the determinant is minimized.}
 
-\item{cov_row_init}{matrix. Initial \code{cov_row} \eqn{p \times p} matrix. Identity by default.}
+\item{cov_row_init}{matrix. Initial \code{cov_row} \eqn{p \times p} matrix, must be a positive definite symmetric matrix. Identity by default.}
 
-\item{cov_col_init}{matrix. Initial \code{cov_col} \eqn{p \times p} matrix. Identity by default.}
+\item{cov_col_init}{matrix. Initial \code{cov_col} \eqn{p \times p} matrix, must be a positive definite symmetric matrix. Identity by default.}
+
+\item{weight_mat_row}{\eqn{p \times p} matrix. Weights applied to \code{cov_row} by elementwise multiplication, must be a positive definite symmetric matrix. \code{NULL} by default and not used.}
+
+\item{weight_mat_col}{\eqn{q \times q} matrix. Weights applied to \code{cov_col} by elementwise multiplication, must be a positive definite symmetric matrix. \code{NULL} by default and not used.}
 
 \item{diag}{Character. If "none" (default) all entries of \code{cov_row} and \code{cov_col} are estimated. If either "both", "row", or "col" only the diagonal entries of the respective matrices are estimated.}
 
@@ -64,6 +71,8 @@ If "mmd_med", the consistency factor is chosen based on the Mahalanobis distance
 \item{nthreads}{Integer. If 1 (default), all computations are carried out sequentially.
 If larger then 1, C-steps are carried out in parallel using \code{nthreads} threads.
 If < 0, all possible threads are used.}
+
+\item{display_progress}{Logical. If TRUE, progress bars are shown. Default is FALSE.}
 }
 \value{
 A list containing the following:
