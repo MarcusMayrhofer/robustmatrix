@@ -17,25 +17,39 @@ cstep(
   max_iter = 100L,
   max_iter_MLE = 100L,
   lambda = 0,
-  adapt_alpha = TRUE
+  adapt_alpha = TRUE,
+  tol = 1e-06
 )
 }
 \arguments{
 \item{X}{a 3d array of dimension \eqn{(p,q,n)}, containing \eqn{n} matrix-variate samples of \eqn{p} rows and \eqn{q} columns in each slice.}
 
-\item{alpha}{numeric parameter between 0.5 (default) and 1. Controls the size \eqn{h \approx alpha * n} of the h-subset over which the determinant is minimized.}
+\item{alpha}{numeric parameter in \eqn{(0, 1]}, default 0.5. Controls the size \eqn{h \approx alpha * n} of the h-subset over which the determinant is minimized.
+Values below 0.5 are allowed but give a warning, since the h-subset may then contain less than half of the observations.
+If \code{alpha = 1}, no observations are trimmed and the maximum likelihood estimators (see \code{\link{mmle}}) are returned.}
 
 \item{cov_row_init}{matrix. Initial \code{cov_row} \eqn{p \times p} matrix, must be a positive definite symmetric matrix. Identity by default.}
 
-\item{cov_col_init}{matrix. Initial \code{cov_col} \eqn{p \times p} matrix, must be a positive definite symmetric matrix. Identity by default.}
+\item{cov_col_init}{matrix. Initial \code{cov_col} \eqn{q \times q} matrix, must be a positive definite symmetric matrix. Identity by default.}
 
-\item{weight_mat_row}{\eqn{p \times p} matrix. Weights applied to \code{cov_row} by elementwise multiplication, must be a positive definite symmetric matrix. \code{NULL} by default and not used.}
+\item{weight_mat_row}{\eqn{p \times p} matrix or \code{NULL} (default, no weighting). In each flip-flop
+iteration, the estimate of \code{cov_row} is multiplied elementwise with this matrix (ignored if
+\code{diag} is \code{"row"} or \code{"both"}). It must be symmetric and positive semidefinite with a positive
+diagonal, so that the weighted estimate stays positive definite. For example, a 0/1 matrix that is block
+diagonal with blocks of ones (possibly after permuting rows and columns) sets the covariances between the
+blocks to zero; the update is then the MLE under this block structure.}
 
-\item{weight_mat_col}{\eqn{q \times q} matrix. Weights applied to \code{cov_col} by elementwise multiplication, must be a positive definite symmetric matrix. \code{NULL} by default and not used.}
+\item{weight_mat_col}{\eqn{q \times q} matrix or \code{NULL} (default, no weighting). In each flip-flop
+iteration, the estimate of \code{cov_col} is multiplied elementwise with this matrix (ignored if
+\code{diag} is \code{"col"} or \code{"both"}). It must be symmetric and positive semidefinite with a positive
+diagonal, so that the weighted estimate stays positive definite. For example, a 0/1 matrix that is block
+diagonal with blocks of ones (possibly after permuting rows and columns) sets the covariances between the
+blocks to zero; the update is then the MLE under this block structure.}
 
 \item{diag}{Character. If "none" (default) all entries of \code{cov_row} and \code{cov_col} are estimated. If either "both", "row", or "col" only the diagonal entries of the respective matrices are estimated.}
 
-\item{h_init}{Integer. Size of initial h-subset. If smaller than 0 (default) size is chosen automatically.}
+\item{h_init}{Integer. Size of initial h-subset. If smaller than 0 (default) size is chosen automatically
+as the minimal size \eqn{\lfloor p/q + q/p \rfloor + 2} that ensures existence and uniqueness of the MLE.}
 
 \item{init}{Logical. If TRUE (default) elemental subsets are used to initialize the procedure.}
 
@@ -43,9 +57,14 @@ cstep(
 
 \item{max_iter_MLE}{upper limit of MLE iterations (default is 100)}
 
-\item{lambda}{a smooting parameter for the rowwise and columnwise covariance matrices.}
+\item{lambda}{a smoothing parameter for the rowwise and columnwise covariance matrices.}
 
 \item{adapt_alpha}{Logical. If TRUE (default) alpha is adapted to take the dimension of the data into account.}
+
+\item{tol}{convergence tolerance of the flip-flop algorithm (default 1e-6). The iterations stop once the relative change
+of \eqn{K} = \code{cov_col} \eqn{\otimes} \code{cov_row} between two successive iterations,
+\eqn{\|K_{old}^{-1/2} K K_{old}^{-1/2} - I\|_F / \sqrt{pq}}, is below \code{tol}, or after \code{max_iter} iterations.
+This criterion does not depend on the scale of the data or on linear transformations of its rows and columns.}
 }
 \value{
 A list containing the following:
@@ -54,9 +73,7 @@ A list containing the following:
 \item{\code{cov_col}}{Estimated \eqn{q} times \eqn{q} columnwise covariance matrix.}
 \item{\code{cov_row_inv}}{Inverse of \code{cov_row}.}
 \item{\code{cov_col_inv}}{Inverse of \code{cov_col}.}
-\item{\code{md}}{Squared Mahalanobis distances.}
-\item{\code{md_raw}}{Squared Mahalanobis distances based on \emph{raw} MMCD estimators.}
-\item{\code{det}}{Value of objective function (determinant of Kronecker product of rowwise and columnwise covariane).}
+\item{\code{det}}{Value of objective function (log-determinant of Kronecker product of rowwise and columnwise covariance).}
 \item{\code{dets}}{Objective values for the final h-subsets.}
 \item{\code{h_subset}}{Final h-subset of \emph{raw} MMCD estimators.}
 \item{\code{iterations}}{Number of C-steps.}

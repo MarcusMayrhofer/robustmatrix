@@ -30,7 +30,7 @@ library(forcats)
 
 This file documents how to use the methods introduced by @mayrhofer2024 and provides an overview of the methods of the `robustmatrix` package. All examples discussed in @mayrhofer2024 can be reproduced using this file. This document aims to illustrate how to use the functions of the `robustmatrix` package.
 
-The `mmcd` function implements the FastMMCD algorithm and computes the robust matrix-variate Matrix Minimum Covariance Determinant (MMCD) estimators. For outlier explanation, the `matrixShapley` function decomposes the squared Mahalanobis distance into outlyingness contributions form a matrix's rows, columns, or cells. 
+The `mmcd` function implements the FastMMCD algorithm and computes the robust matrix-variate Matrix Minimum Covariance Determinant (MMCD) estimators. For outlier explanation, the `matrixShapley` function decomposes the squared Mahalanobis distance into outlyingness contributions from a matrix's rows, columns, or cells. 
 
 The real-world data examples discussed here are the *mountain weather*, *darwin*, and *video* data sets. The former two data sets are included in the package and can be loaded using `data(weather)` and `data(darwin)`, respectively. Related publications and data sources are listed in the help files. The *video* data set is from the Perception Test Images Sequences from @li2004statistical and the preprocessed video is available at [https://wis.kuleuven.be/statdatascience/robust/software](https://wis.kuleuven.be/statdatascience/robust/software).
 
@@ -45,7 +45,7 @@ Weather data from Austria's highest weather station, situated in the Austrian Ce
  - temperature (T)
  - proportion of solid precipitation (SP)
  
-from 1891 to 2022.
+from 1887 to 2022.
 
 ```{r}
 data(weather)
@@ -63,7 +63,7 @@ set.seed(1)
 par_MMCD <- mmcd(X, alpha = 0.5 ,lambda = 0, nsamp = 5000, nthreads = 1)
 ```
 
-Computation of (robust) Mahalanbosi distances.
+Computation of (robust) Mahalanobis distances.
 
 ```{r}
 MD <- as.numeric(mmd(X = X, 
@@ -133,8 +133,8 @@ var_names <- c("T [°C]" = "T",
 
 set <- cbind("var" = 1891:2022,
              "Temperature [°C]" = 0,
-             "Preciptiation [mm/m²]" = 0,
-             "Solid Preciptiation [%]" = 0,
+             "Precipitation [mm/m²]" = 0,
+             "Solid Precipitation [%]" = 0,
              "Sunshine hours [h]" = 0,
              "Air pressure [hPa]" = 0)
 set[!(set[,1] %in% dimnames(X)[[3]]),-1] <- 1
@@ -191,7 +191,7 @@ plt_data_2022 <- inner_join(shv_long_2022,sign_long_2022) %>%
   mutate(parameter = fct_recode(factor(parameter),!!! var_names))
 ```
 
-Yearly outlyingess contributions based on rowwise Shapley values. In the plot, non-outlying years are colored white, while years with missing data are gray. For the outliers, blue indicates "above average", red indicates "below average", and color intensity is proportional to the rowwise Shapley value.
+Yearly outlyingness contributions based on rowwise Shapley values. In the plot, non-outlying years are colored white, while years with missing data are gray. For the outliers, blue indicates "above average", red indicates "below average", and color intensity is proportional to the rowwise Shapley value.
 
 ```{r, fig.dim = c(7,4), message = FALSE, warning=FALSE}
 ggplot(plt_data_years, aes(x = var, y = parameter, fill = val)) +
@@ -207,7 +207,7 @@ ggplot(plt_data_years, aes(x = var, y = parameter, fill = val)) +
   guides(alpha = FALSE, fill = FALSE)
 ```
 
-Outlyingess contributions based on cellwise Shapley values are computed for 1895 and 2022 using the same color scheme as in the previous plot. 
+Outlyingness contributions based on cellwise Shapley values are computed for 1895 and 2022 using the same color scheme as in the previous plot. 
 
 ```{r, fig.dim = c(7,4), message = FALSE, warning=FALSE}
 gridExtra::grid.arrange(ggplot(plt_data_1895, aes(x = var, y = parameter, fill = val, label = round(x))) +
@@ -244,13 +244,15 @@ The observed parameters are:
  - Air Time
  - Paper Time
  - Mean Speed on paper
+ - Mean Speed in air
  - Mean Acceleration on paper
  - Mean Acceleration in air
  - Mean Jerk on paper
+ - Mean Jerk in air
  - Pressure Mean
  - Pressure Variance
  - Generalization of the Mean Relative Tremor (GMRT) on paper
- - GMTR in air
+ - GMRT in air
  - Mean GMRT
  - Pendowns Number
  - Max X Extension
@@ -268,7 +270,7 @@ The classes are stored in `dimnames(darwin)[[3]]`; the subjects with class *H* a
 
 Since the parameters Total Time (= Air Time + Paper Time) and Mean GMRT (= (GMRT on paper + GMRT in air)/2) are linearly dependent on other variables, they are excluded from the following analysis. 
 Moreover, the variable Air Time is skewed due to several large univariate outliers in both the H and AD subjects. Across various tasks, some of the observed values of this variable are more than 25 median absolute deviations away from the median. Since the Air Time was measured using the graphic tablet, it could be that some individuals placed the pen too close to the device before the task was performed.
-While Shapley values based on the MMCD estimators allow us to unveil those large outlyingness contributions, they dominate and mask outlyingess contributions from other variables. Therefore, we also excluded the Air Time variable, and used the $p = 15$ remaining variables for our analysis.
+While Shapley values based on the MMCD estimators allow us to unveil those large outlyingness contributions, they dominate and mask outlyingness contributions from other variables. Therefore, we also excluded the Air Time variable, and used the $p = 15$ remaining variables for our analysis.
 
 ```{r}
 darwin_array_clean <- darwin[-c(1,9,18),,]
@@ -414,7 +416,7 @@ par_MMLE <- mmle(X, lambda = 0)
 set.seed(1)
 par_MMCD <- mmcd(X, alpha = 0.5,lambda = 0, nsamp = 500, nthreads = 1)
 
-# Compute squared Mahlanobis distances
+# Compute squared Mahalanobis distances
 MD <- mmd(X, mu = par_MMLE$mu, cov_row = par_MMLE$cov_row_inv, 
           cov_col = par_MMLE$cov_col_inv, inverted = TRUE)
 MD_rob <- mmd(X, mu = par_MMCD$mu, cov_row = par_MMCD$cov_row_inv, 

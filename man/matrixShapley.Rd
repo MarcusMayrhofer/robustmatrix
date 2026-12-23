@@ -25,7 +25,7 @@ Rowwise, columnwise, or cellwise Shapley value(s).
 }
 \description{
 \code{matrixShapley} decomposes the squared matrix Mahalanobis distance (\code{\link{mmd}}) into additive outlyingness contributions of
-the rows, columns, or cell of a matrix \insertCite{mayrhofer2023multivariate,mayrhofer2024}{robustmatrix}.
+the rows, columns, or cells of a matrix \insertCite{mayrhofer2023multivariate,mayrhofer2024}{robustmatrix}.
 }
 \examples{
 set.seed(123)

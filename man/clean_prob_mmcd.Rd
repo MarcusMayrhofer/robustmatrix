@@ -11,7 +11,7 @@ clean_prob_mmcd(p, q, n_subsets = 500, contamination = 0.5)
 
 \item{q}{number of columns.}
 
-\item{n_subsets}{number of elemental h-substs (default is 500).}
+\item{n_subsets}{number of elemental h-subsets (default is 500).}
 
 \item{contamination}{level of contamination (default is 0.5).}
 }

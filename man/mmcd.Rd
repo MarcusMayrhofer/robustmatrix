@@ -25,7 +25,8 @@ mmcd(
   scale_consistency = "quant",
   outlier_quant = 0.975,
   nthreads = 1L,
-  display_progress = FALSE
+  display_progress = FALSE,
+  tol = 1e-06
 )
 }
 \arguments{
@@ -33,19 +34,31 @@ mmcd(
 
 \item{nsamp}{number of initial h-subsets (default is 500).}
 
-\item{alpha}{numeric parameter between 0.5 (default) and 1. Controls the size \eqn{h \approx alpha * n} of the h-subset over which the determinant is minimized.}
+\item{alpha}{numeric parameter in \eqn{(0, 1]}, default 0.5. Controls the size \eqn{h \approx alpha * n} of the h-subset over which the determinant is minimized.
+Values below 0.5 are allowed but give a warning, since the h-subset may then contain less than half of the observations.
+If \code{alpha = 1}, no observations are trimmed and the maximum likelihood estimators (see \code{\link{mmle}}) are returned.}
 
 \item{cov_row_init}{matrix. Initial \code{cov_row} \eqn{p \times p} matrix, must be a positive definite symmetric matrix. Identity by default.}
 
-\item{cov_col_init}{matrix. Initial \code{cov_col} \eqn{p \times p} matrix, must be a positive definite symmetric matrix. Identity by default.}
+\item{cov_col_init}{matrix. Initial \code{cov_col} \eqn{q \times q} matrix, must be a positive definite symmetric matrix. Identity by default.}
 
-\item{weight_mat_row}{\eqn{p \times p} matrix. Weights applied to \code{cov_row} by elementwise multiplication, must be a positive definite symmetric matrix. \code{NULL} by default and not used.}
+\item{weight_mat_row}{\eqn{p \times p} matrix or \code{NULL} (default, no weighting). In each flip-flop
+iteration, the estimate of \code{cov_row} is multiplied elementwise with this matrix (ignored if
+\code{diag} is \code{"row"} or \code{"both"}). It must be symmetric and positive semidefinite with a positive
+diagonal, so that the weighted estimate stays positive definite. For example, a 0/1 matrix that is block
+diagonal with blocks of ones (possibly after permuting rows and columns) sets the covariances between the
+blocks to zero; the update is then the MLE under this block structure.}
 
-\item{weight_mat_col}{\eqn{q \times q} matrix. Weights applied to \code{cov_col} by elementwise multiplication, must be a positive definite symmetric matrix. \code{NULL} by default and not used.}
+\item{weight_mat_col}{\eqn{q \times q} matrix or \code{NULL} (default, no weighting). In each flip-flop
+iteration, the estimate of \code{cov_col} is multiplied elementwise with this matrix (ignored if
+\code{diag} is \code{"col"} or \code{"both"}). It must be symmetric and positive semidefinite with a positive
+diagonal, so that the weighted estimate stays positive definite. For example, a 0/1 matrix that is block
+diagonal with blocks of ones (possibly after permuting rows and columns) sets the covariances between the
+blocks to zero; the update is then the MLE under this block structure.}
 
 \item{diag}{Character. If "none" (default) all entries of \code{cov_row} and \code{cov_col} are estimated. If either "both", "row", or "col" only the diagonal entries of the respective matrices are estimated.}
 
-\item{lambda}{a smooting parameter for the rowwise and columnwise covariance matrices.}
+\item{lambda}{a smoothing parameter for the rowwise and columnwise covariance matrices.}
 
 \item{max_iter_cstep}{upper limit of C-step iterations (default is 100)}
 
@@ -57,7 +70,7 @@ mmcd(
 
 \item{nmini}{for \eqn{n > 2*nmini} the algorithm splits the data into smaller subsets with at least \code{nmini} samples for initialization (default is 300)}
 
-\item{nsub_pop}{for \eqn{n > 2*nmini} a subpopulation of \eqn{\min(n,nsub\_pop)} samples is divided into \eqn{k = floor(\min(n,nsub\_pop)/nmini)} subsets  for initialization (default is 1500)}
+\item{nsub_pop}{for \eqn{n > 2*nmini} a subpopulation of \eqn{\min(n,nsub\_pop)} samples is divided into \eqn{k = floor(\min(n,nsub\_pop)/nmini)} subsets for initialization (default is 1500)}
 
 \item{adapt_alpha}{Logical. If TRUE (default) alpha is adapted to take the dimension of the data into account.}
 
@@ -69,10 +82,15 @@ If "mmd_med", the consistency factor is chosen based on the Mahalanobis distance
 \item{outlier_quant}{numeric parameter between 0 and 1. Chi-square quantile used in the reweighting step.}
 
 \item{nthreads}{Integer. If 1 (default), all computations are carried out sequentially.
-If larger then 1, C-steps are carried out in parallel using \code{nthreads} threads.
-If < 0, all possible threads are used.}
+If larger than 1, C-steps are carried out in parallel using \code{nthreads} threads.
+If <= 0, all available threads are used.}
 
 \item{display_progress}{Logical. If TRUE, progress bars are shown. Default is FALSE.}
+
+\item{tol}{convergence tolerance of the flip-flop algorithm (default 1e-6). The iterations stop once the relative change
+of \eqn{K} = \code{cov_col} \eqn{\otimes} \code{cov_row} between two successive iterations,
+\eqn{\|K_{old}^{-1/2} K K_{old}^{-1/2} - I\|_F / \sqrt{pq}}, is below \code{tol}, or after \code{max_iter} iterations.
+This criterion does not depend on the scale of the data or on linear transformations of its rows and columns.}
 }
 \value{
 A list containing the following:
@@ -83,12 +101,12 @@ A list containing the following:
 \item{\code{cov_col_inv}}{Inverse of \code{cov_col}.}
 \item{\code{md}}{Squared Mahalanobis distances.}
 \item{\code{md_raw}}{Squared Mahalanobis distances based on \emph{raw} MMCD estimators.}
-\item{\code{det}}{Value of objective function (determinant of Kronecker product of rowwise and columnwise covariane).}
+\item{\code{det}}{Value of objective function (log-determinant of Kronecker product of rowwise and columnwise covariance).}
 \item{\code{alpha}}{The (adjusted) value of alpha used to determine the size of the h-subset.}
 \item{\code{consistency_factors}}{Consistency factors for raw and reweighted MMCD estimators.}
 \item{\code{dets}}{Objective values for the final h-subsets.}
-\item{\code{best_i}}{ID of subset with best objective.}
-\item{\code{h_subset}}{Final h-subset of \emph{raw} MMCD estimators.}
+\item{\code{best_i}}{Index of the final h-subset with the best objective in \code{dets} and \code{iterations}.}
+\item{\code{h_subset}}{Final h-subset of \emph{raw} MMCD estimators, i.e. the observations they are computed from.}
 \item{\code{h_subset_reweighted}}{Final h-subset of \emph{reweighted} MMCD estimators.}
 \item{\code{iterations}}{Number of C-steps.}
 \item{\code{dets_init_first}}{Objective values for the \code{nsamp} initial h-subsets after \code{max_iter_cstep_init} C-steps.}
@@ -104,7 +122,8 @@ The MMCD estimators generalize the well-known Minimum Covariance Determinant (MC
 \insertCite{Rousseeuw1985,Rousseeuw1999}{robustmatrix} to the matrix-variate setting.
 It looks for the \eqn{h} observations, \eqn{h = \alpha * n}, whose covariance matrix has the smallest determinant.
 The FastMMCD algorithm is used for computation and is described in detail in \insertCite{mayrhofer2024}{robustmatrix}.
-NOTE: The procedure depends on \emph{random} initial subsets. Currently setting a seed is only possible if \code{nthreads = 1}.
+NOTE: The procedure depends on \emph{random} initial subsets. They are drawn with R's random number generator before the
+parallel computations, so results are reproducible with \code{set.seed()} and do not depend on \code{nthreads}.
 }
 \examples{
 n = 1000; p = 2; q = 3

@@ -50,24 +50,66 @@ class Cstep_res {
   public:
     Matrix_Est est;
     double det;
-    arma::uvec h_subset;
+    arma::uvec h_subset;      // subset that est was fitted on
+    arma::uvec h_subset_next; // h smallest distances under est: start of the next stage in mmcd()
     arma::vec dets;
     int iterations;
+    std::vector<std::string> warnings; // raised by the caller
 };
+
+///////////////////////////////////////////////////////////////////////////////////////
+// Helpers
+///////////////////////////////////////////////////////////////////////////////////////
+
+// nthreads <= 0: all available threads.
+int n_threads(const int nthreads){
+  if(nthreads > 0) return nthreads;
+  return std::max(1u, std::thread::hardware_concurrency());
+}
+
+// arma::mat from an optional R matrix (empty if NULL). Main thread only.
+arma::mat opt_mat(const Rcpp::Nullable<arma::mat>& x){
+  return x.isNull() ? arma::mat() : Rcpp::as<arma::mat>(x);
+}
+
+// R warning via base::warning(). Main thread only.
+void r_warning(const std::string& msg){
+  Rcpp::Function w("warning", R_BaseNamespace);
+  w(msg, Rcpp::Named("call.") = false);
+}
+
+void check_finite(const arma::cube& X){
+  if(!X.is_finite()){
+    stop("'X' contains missing (NA/NaN) or infinite values");
+  }
+}
+
+// Warning for unknown values of 'diag' (treated as "none"). Main thread only.
+void check_diag(const std::string& diag){
+  if(diag != "none" && diag != "row" && diag != "col" && diag != "both"){
+    r_warning("diag must be either 'none' (default), 'row', 'col', or 'both', other values are replaced by the default.");
+  }
+}
+
+// Optional d x d matrix (empty if NULL); error for other dimensions. Main thread only.
+arma::mat opt_square(const Rcpp::Nullable<arma::mat>& x, const arma::uword d, const std::string& name){
+  arma::mat w = opt_mat(x);
+  if(!w.is_empty() && (w.n_rows != d || w.n_cols != d)){
+    stop("'" + name + "' must be a " + std::to_string(d) + " x " + std::to_string(d) + " matrix");
+  }
+  return w;
+}
 
 ///////////////////////////////////////////////////////////////////////////////////////
 // Computation of rowwise and columnwise covariance matrix using MLE
 ///////////////////////////////////////////////////////////////////////////////////////
 
-// [[Rcpp::export]]
 arma::mat MLErow(const arma::cube& X_std,
                  const arma::mat& cov_col_inv,
-                 const Rcpp::Nullable<arma::mat> weight_mat = R_NilValue,
+                 const arma::mat& weight_mat = arma::mat(),
                  const bool diag = false,
                  int nthreads = 1) {
-  if(nthreads < 0){
-    nthreads = std::thread::hardware_concurrency();
-  }
+  nthreads = n_threads(nthreads);
   const int n = X_std.n_slices;
   const int p = X_std.n_rows;
   const int q = X_std.n_cols;
@@ -93,24 +135,19 @@ arma::mat MLErow(const arma::cube& X_std,
       cov_row += cov_row_tmp * cov_row_tmp.t();
     }
     cov_row = symmatu(cov_row/(n * q));
-    // this changed
-    if(!weight_mat.isNull()){
-      arma::mat W = Rcpp::as<arma::mat>(weight_mat);
-      cov_row %= W;
+    if(!weight_mat.is_empty()){
+      cov_row %= weight_mat;
     }
   }
   return(cov_row);
 }
 
-// [[Rcpp::export]]
 arma::mat MLEcol(const arma::cube& X_std,
                  const arma::mat& cov_row_inv,
-                 const Rcpp::Nullable<arma::mat> weight_mat = R_NilValue,
+                 const arma::mat& weight_mat = arma::mat(),
                  const bool diag = false,
                  int nthreads = 1) {
-  if(nthreads < 0){
-    nthreads = std::thread::hardware_concurrency();
-  }
+  nthreads = n_threads(nthreads);
   const int n = X_std.n_slices;
   const int p = X_std.n_rows;
   const int q = X_std.n_cols;
@@ -136,10 +173,8 @@ arma::mat MLEcol(const arma::cube& X_std,
       cov_col += cov_col_tmp.t() * cov_col_tmp;
     }
     cov_col = symmatu(cov_col/(n * p));
-    // this changed
-    if(!weight_mat.isNull()){
-      arma::mat W = Rcpp::as<arma::mat>(weight_mat);
-      cov_col %= W;
+    if(!weight_mat.is_empty()){
+      cov_col %= weight_mat;
     }
   }
 
@@ -171,16 +206,35 @@ double KroneckerNorm(arma::mat A,
 // Computation iterative matrix normal MLE algorithm (flip-flop)
 ///////////////////////////////////////////////////////////////////////////////////////
 
+// ||K0^{-1/2} K1 K0^{-1/2} - I||_F / sqrt(pq) for K = cov_col (x) cov_row, given the inverses of the factors of K0.
+double kron_rel_change(const arma::mat& cov_row_inv0, const arma::mat& cov_col_inv0,
+                       const arma::mat& cov_row1, const arma::mat& cov_col1){
+  auto moments = [](const arma::mat& A0_inv, const arma::mat& A1, double& s1, double& s2){
+    arma::mat N = A0_inv * A1;
+    N.diag() -= 1;
+    s1 = arma::trace(N);
+    s2 = arma::accu(N % N.t());
+  };
+  double a1, a2, b1, b2;
+  moments(cov_row_inv0, cov_row1, a1, a2);
+  moments(cov_col_inv0, cov_col1, b1, b2);
+  const double p = cov_row1.n_rows, q = cov_col1.n_rows;
+  const double d2 = a2*(q + 2*b1 + b2) + 2*a1*(b1 + b2) + p*b2;
+  return std::sqrt(std::max(d2, 0.0)/(p*q));
+}
+
+// Thread-safe (no R API). Empty matrices: not given.
 MLE_res mmleCpp(const arma::cube& X,
-                const Rcpp::Nullable<arma::mat> cov_row_init = NULL,
-                const Rcpp::Nullable<arma::mat> cov_col_init = NULL,
-                const Rcpp::Nullable<arma::mat> weight_mat_row = NULL,
-                const Rcpp::Nullable<arma::mat> weight_mat_col = NULL,
+                const arma::mat& cov_row_init = arma::mat(),
+                const arma::mat& cov_col_init = arma::mat(),
+                const arma::mat& weight_mat_row = arma::mat(),
+                const arma::mat& weight_mat_col = arma::mat(),
                 const std::string diag = "none",
                 const int max_iter = 100,
                 const double lambda = 0,
                 const bool silent = false,
-                int nthreads = 1){
+                int nthreads = 1,
+                const double tol = 1e-6){
   const int n = X.n_slices;
   const int p = X.n_rows;
   const int q = X.n_cols;
@@ -195,22 +249,22 @@ MLE_res mmleCpp(const arma::cube& X,
     diag_row = true;
   } else if(diag == "col"){
     diag_col = true;
-  } else if(diag != "none" && ! silent){
-    warning("diag must be either 'none' (default), 'row', 'col', or 'both', other values are repaced by the default.");
   }
 
   const float pDq = (float)p/(float)q;
   const float qDp = (float)q/(float)p;
 
   int minimal_n = ceil(std::max(pDq,qDp)) + 1;
-  int smallest_n = ceil(pDq + qDp) + 2;
+  int smallest_n = floor(pDq + qDp) + 2;
 
   if(smallest_n > n && ! silent){
-    warning({"At least n >= ceil(p/q + q/p) + 2 = " + std::to_string((int)smallest_n) + " samples are needed to ensure convergence of the mmcd algorithm and uniqueness of the estimators.\n" +
-      "If at least n >= ceil(max(p/q + q/p)) + 1 = " + std::to_string((int)minimal_n) + " samples are provided the algorithm should return positive definite estimates without those guarantees."});
     if(minimal_n > n){
-      stop("Only n = " + std::to_string((int)n) + " samples provided while at least "+ std::to_string((int)minimal_n) + " = ceil(max(p/q + q/p)) + 1) are requiered");
+      stop("Only n = " + std::to_string((int)n) + " samples provided, but the flip-flop algorithm needs at least ceil(max(p/q, q/p)) + 1 = " +
+           std::to_string((int)minimal_n) + ".");
     }
+    r_warning("n = " + std::to_string((int)n) + " is below floor(p/q + q/p) + 2 = " + std::to_string((int)smallest_n) +
+              ", which guarantees that the MLE exists and is unique. With n >= ceil(max(p/q, q/p)) + 1 = " + std::to_string((int)minimal_n) +
+              " every flip-flop step gives positive definite estimates, but the MLE need not exist or be unique, so the iterations need not converge (check 'iterations' and 'norm').");
   }
 
   // calculate mean
@@ -222,21 +276,22 @@ MLE_res mmleCpp(const arma::cube& X,
   // initialize rowwise and columnwise covariance
   arma::mat cov_row;
   arma::mat cov_col;
-  if(cov_row_init.isNull()){
+  if(cov_row_init.is_empty()){
     cov_row = eye(p, p);
   } else{
-    cov_row = as<arma::mat>(cov_row_init);
+    cov_row = cov_row_init;
   }
-  if(cov_col_init.isNull()){
+  if(cov_col_init.is_empty()){
     cov_col = eye(q, q);
   } else{
-    cov_col = as<arma::mat>(cov_col_init);
+    cov_col = cov_col_init;
   }
 
   // initialize rowwise and columnwise covariance inverse
   arma::mat cov_row_inv;
   arma::mat cov_col_inv;
 
+  arma::mat cov_row_inv_old = inv_sympd(cov_row); // inverse of the previous cov_row
   bool conv_crit = true;
   double norm = 0;
   double scale_factor;
@@ -250,7 +305,7 @@ MLE_res mmleCpp(const arma::cube& X,
     } else{
       bool flag_cov_col_inv = inv_sympd(cov_col_inv, cov_col);
       if(!flag_cov_col_inv){
-        stop("Matrix 'cov_col' is singular");
+        throw std::runtime_error("Matrix 'cov_col' is singular");
       }
     }
 
@@ -265,7 +320,7 @@ MLE_res mmleCpp(const arma::cube& X,
     } else{
       bool flag_cov_row_inv = inv_sympd(cov_row_inv, cov_row);
       if(!flag_cov_row_inv){
-        stop("Matrix 'cov_row' is singular");
+        throw std::runtime_error("Matrix 'cov_row' is singular");
       }
     }
 
@@ -279,8 +334,9 @@ MLE_res mmleCpp(const arma::cube& X,
     cov_row *= scale_factor;
     cov_col /= scale_factor;
 
-    norm = KroneckerNorm(cov_row_old, cov_col_old, cov_row, cov_col, diag_row, diag_col);
-    conv_crit = norm > 0.001 && i < max_iter;
+    norm = kron_rel_change(cov_row_inv_old, cov_col_inv, cov_row, cov_col); // inverses of cov_row_old, cov_col_old
+    conv_crit = !(norm <= tol) && i < max_iter; // NaN: keep iterating
+    cov_row_inv_old = cov_row_inv/scale_factor; // inverse of the rescaled cov_row
     i++;
   }
 
@@ -289,7 +345,7 @@ MLE_res mmleCpp(const arma::cube& X,
   } else{
     bool flag_cov_col_inv = inv_sympd(cov_col_inv, cov_col);
     if(!flag_cov_col_inv){
-      stop("Matrix 'cov_col' is singular");
+      throw std::runtime_error("Matrix 'cov_col' is singular");
     }
   }
   if(diag_row){
@@ -297,7 +353,7 @@ MLE_res mmleCpp(const arma::cube& X,
   } else{
     bool flag_cov_row_inv = inv_sympd(cov_row_inv, cov_row);
     if(!flag_cov_row_inv){
-      stop("Matrix 'cov_row' is singular");
+      throw std::runtime_error("Matrix 'cov_row' is singular");
     }
   }
 
@@ -313,23 +369,37 @@ MLE_res mmleCpp(const arma::cube& X,
   return(res);
 }
 
-//' Maximum Likelihood Estimation for Matrix Normal Distribtuion
+//' Maximum Likelihood Estimation for Matrix Normal Distribution
 //'
 //' \code{mmle} computes the Maximum Likelihood Estimators (MLEs) for the matrix normal distribution
 //' using the iterative flip-flop algorithm \insertCite{Dutilleul1999}{robustmatrix}.
 //'
 //' @param X a 3d array of dimension \eqn{(p,q,n)}, containing \eqn{n} matrix-variate samples of \eqn{p} rows and \eqn{q} columns in each slice.
 //' @param cov_row_init matrix. Initial \code{cov_row} \eqn{p \times p} matrix, must be a positive definite symmetric matrix. Identity by default.
-//' @param cov_col_init matrix. Initial \code{cov_col} \eqn{p \times p} matrix, must be a positive definite symmetric matrix. Identity by default.
-//' @param weight_mat_row \eqn{p \times p} matrix. Weights applied to \code{cov_row} by elementwise multiplication, must be a positive definite symmetric matrix. \code{NULL} by default and not used.
-//' @param weight_mat_col \eqn{q \times q} matrix. Weights applied to \code{cov_col} by elementwise multiplication, must be a positive definite symmetric matrix. \code{NULL} by default and not used.
+//' @param cov_col_init matrix. Initial \code{cov_col} \eqn{q \times q} matrix, must be a positive definite symmetric matrix. Identity by default.
+//' @param weight_mat_row \eqn{p \times p} matrix or \code{NULL} (default, no weighting). In each flip-flop
+//' iteration, the estimate of \code{cov_row} is multiplied elementwise with this matrix (ignored if
+//' \code{diag} is \code{"row"} or \code{"both"}). It must be symmetric and positive semidefinite with a positive
+//' diagonal, so that the weighted estimate stays positive definite. For example, a 0/1 matrix that is block
+//' diagonal with blocks of ones (possibly after permuting rows and columns) sets the covariances between the
+//' blocks to zero; the update is then the MLE under this block structure.
+//' @param weight_mat_col \eqn{q \times q} matrix or \code{NULL} (default, no weighting). In each flip-flop
+//' iteration, the estimate of \code{cov_col} is multiplied elementwise with this matrix (ignored if
+//' \code{diag} is \code{"col"} or \code{"both"}). It must be symmetric and positive semidefinite with a positive
+//' diagonal, so that the weighted estimate stays positive definite. For example, a 0/1 matrix that is block
+//' diagonal with blocks of ones (possibly after permuting rows and columns) sets the covariances between the
+//' blocks to zero; the update is then the MLE under this block structure.
 //' @param diag Character. If "none" (default) all entries of \code{cov_row} and \code{cov_col} are estimated. If either "both", "row", or "col" only the diagonal entries of the respective matrices are estimated.
 //' @param max_iter upper limit of iterations.
-//' @param lambda a smooting parameter for the rowwise and columnwise covariance matrices.
+//' @param lambda a smoothing parameter for the rowwise and columnwise covariance matrices.
 //' @param silent Logical. If FALSE (default) warnings and errors are printed.
 //' @param nthreads Integer. If 1 (default), all computations are carried out sequentially.
-//' If larger then 1, matrix multiplication in the flip-flop algorithm is carried out in parallel using \code{nthreads} threads. Be aware of the overhead of parallelization for small matrices and or small sample sizes.
-//' If < 0, all possible threads are used.
+//' If larger than 1, matrix multiplication in the flip-flop algorithm is carried out in parallel using \code{nthreads} threads. Be aware of the overhead of parallelization for small matrices and/or small sample sizes.
+//' If <= 0, all available threads are used.
+//' @param tol convergence tolerance of the flip-flop algorithm (default 1e-6). The iterations stop once the relative change
+//' of \eqn{K} = \code{cov_col} \eqn{\otimes} \code{cov_row} between two successive iterations,
+//' \eqn{\|K_{old}^{-1/2} K K_{old}^{-1/2} - I\|_F / \sqrt{pq}}, is below \code{tol}, or after \code{max_iter} iterations.
+//' This criterion does not depend on the scale of the data or on linear transformations of its rows and columns.
 //'
 //' @return A list containing the following:
 //' \item{\code{mu}}{Estimated \eqn{p \times q} mean matrix.}
@@ -337,7 +407,7 @@ MLE_res mmleCpp(const arma::cube& X,
 //' \item{\code{cov_col}}{Estimated \eqn{q} times \eqn{q} columnwise covariance matrix.}
 //' \item{\code{cov_row_inv}}{Inverse of \code{cov_row}.}
 //' \item{\code{cov_col_inv}}{Inverse of \code{cov_col}.}
-//' \item{\code{norm}}{Frobenius norm of squared differences between covariance matrices in final iteration.}
+//' \item{\code{norm}}{Relative change of \code{cov_col} \eqn{\otimes} \code{cov_row} in the last iteration (see \code{tol}).}
 //' \item{\code{iterations}}{Number of iterations of the mmle procedure.}
 //'
 //' @references
@@ -364,17 +434,21 @@ Rcpp::List mmle(const arma::cube& X,
                 const int max_iter = 100,
                 const double lambda = 0,
                 const bool silent = false,
-                int nthreads = 1){
+                int nthreads = 1,
+                const double tol = 1e-6){
+  check_finite(X);
+  if(!silent) check_diag(diag);
   MLE_res MLE = mmleCpp(X,
-                        cov_row_init,
-                        cov_col_init,
-                        weight_mat_row,
-                        weight_mat_col,
+                        opt_square(cov_row_init, X.n_rows, "cov_row_init"),
+                        opt_square(cov_col_init, X.n_cols, "cov_col_init"),
+                        opt_square(weight_mat_row, X.n_rows, "weight_mat_row"),
+                        opt_square(weight_mat_col, X.n_cols, "weight_mat_col"),
                         diag,
                         max_iter,
                         lambda,
                         silent,
-                        nthreads);
+                        nthreads,
+                        tol);
   List res = List::create(Named("mu") = MLE.est.mu,
                           Named("cov_row") = MLE.est.cov_row,
                           Named("cov_col") = MLE.est.cov_col,
@@ -399,7 +473,7 @@ double MMD(const arma::mat X,
     }
     bool flag_cov_col = inv_sympd(cov_col, cov_col);
     if(!flag_cov_col){
-      stop("Matrix 'cov_row' is singular");
+      stop("Matrix 'cov_col' is singular");
     }
   }
   const arma::mat X_std = X - mu;
@@ -414,9 +488,7 @@ arma::vec TensorMMD(const arma::cube X,
                     arma::mat cov_col,
                     const bool inverted = false,
                     int nthreads = 1) {
-  if(nthreads < 0){
-    nthreads = std::thread::hardware_concurrency();
-  }
+  nthreads = n_threads(nthreads);
   int n = X.n_slices;
   arma::vec MDs;
   MDs.zeros(n);
@@ -428,7 +500,7 @@ arma::vec TensorMMD(const arma::cube X,
     }
     bool flag_cov_col = inv_sympd(cov_col, cov_col);
     if(!flag_cov_col){
-      stop("Matrix 'cov_row' is singular");
+      stop("Matrix 'cov_col' is singular");
     }
   }
 
@@ -448,17 +520,37 @@ arma::vec TensorMMD(const arma::cube X,
   return(MDs);
 }
 
+// Checks 'alpha' in cstep() and mmcd(). Main thread only.
+void check_alpha(const double alpha, const std::string& fun){
+  if(!(alpha > 0 && alpha <= 1)){
+    stop("'alpha' must be in (0, 1]");
+  }
+  if(alpha < 0.5){
+    r_warning(tfm::format("%s: alpha = %g is below 0.5. The h-subset may then contain less than half of the observations, "
+                          "and the estimates need not describe the majority of the data.",
+                          fun, alpha));
+  }
+}
+
+// h = floor(alpha * n), robust to rounding of alpha = h/n.
+inline int h_from_alpha(const double alpha, const int n){
+  return (int)std::floor(alpha * (double)n * (1.0 + 1e-10));
+}
+
+// Thread-safe (no R API); warnings are returned in res.warnings. Empty matrices: not given.
+// If init, a given h_subset of size h is used as random start.
 Cstep_res cstepCpp(const arma::cube& X,
                    double alpha = 0.5,
-                   const Rcpp::Nullable<arma::mat> cov_row_init = NULL,
-                   const Rcpp::Nullable<arma::mat> cov_col_init = NULL,
-                   const Rcpp::Nullable<arma::mat> weight_mat_row = NULL,
-                   const Rcpp::Nullable<arma::mat> weight_mat_col = NULL,
+                   const arma::mat& cov_row_init = arma::mat(),
+                   const arma::mat& cov_col_init = arma::mat(),
+                   const arma::mat& weight_mat_row = arma::mat(),
+                   const arma::mat& weight_mat_col = arma::mat(),
                    std::string diag = "none",
                    int h_init = -1,
                    bool init = true,
                    const int max_iter = 100,
                    const int max_iter_MLE = 100,
+                   const double tol = 1e-6,
                    const double lambda = 0,
                    const bool adapt_alpha = true,
                    Matrix_Est est = Matrix_Est(),
@@ -471,29 +563,30 @@ Cstep_res cstepCpp(const arma::cube& X,
   const float pDq = (float)p/(float)q;
   const float qDp = (float)q/(float)p;
 
-  int h = floor(alpha*(float)n);
+  int h = h_from_alpha(alpha, n);
   int h_minimal = ceil(std::max(pDq,qDp)) + 1;
-  int h_smallest = ceil(pDq + qDp) + 2;
+  int h_smallest = floor(pDq + qDp) + 2;
+  std::vector<std::string> warns;
 
-
-
-  if(alpha < 0.5){
-    stop("'alpha' must be between 0.5 and 1");
+  if(!(alpha > 0 && alpha <= 1)){
+    throw std::runtime_error("'alpha' must be in (0, 1]");
   }
 
   // Adapting alpha to obtain maximum breakdown point for alpha = 0.5
   if(adapt_alpha){
     int h_max_bp = floor((n + h_smallest)/2);
     h = floor(2*(float)h_max_bp - (float)n + 2*((float)n-(float)h_max_bp)*alpha);
-    alpha = (float)h/(float)n;
+    alpha = (double)h/(double)n;
   }
 
   if(h_smallest > h){
-    warning({"At least h >= ceil(p/q + q/p) + 2 = " + std::to_string((int)h_smallest) + " samples are needed in h-subset to ensure convergence of the mmcd algorithm and uniqueness of the estimators.\n" +
-      "If at least h >= ceil(max(p/q + q/p)) + 1 = " + std::to_string((int)h_minimal) + " samples are provided the algorithm should return positive definite estimates without those guarantees."});
     if(h_minimal > h){
-      stop("Only h = " + std::to_string((int)h) + " samples provided while at least "+ std::to_string((int)h_minimal) + " = ceil(max(p/q + q/p)) + 1) are requiered");
+      throw std::runtime_error("h = " + std::to_string((int)h) + " observations in the h-subset, but the flip-flop algorithm needs at least ceil(max(p/q, q/p)) + 1 = " +
+                               std::to_string((int)h_minimal) + ".");
     }
+    warns.push_back("h = " + std::to_string((int)h) + " is below floor(p/q + q/p) + 2 = " + std::to_string((int)h_smallest) +
+                    ", which guarantees that the MLE on the h-subsets exists and is unique. With h >= ceil(max(p/q, q/p)) + 1 = " + std::to_string((int)h_minimal) +
+                    " every flip-flop step gives positive definite estimates, but the MLE need not exist or be unique, so the results may be unstable.");
   }
 
   // Create a vector containing elements from 1 to n
@@ -505,7 +598,8 @@ Cstep_res cstepCpp(const arma::cube& X,
   double det_diff = 0;
   // vector to store determinants
   arma::vec dets;
-  dets.zeros(100);
+  dets.zeros(std::max(max_iter, 1));
+  arma::uvec h_subset_fit;
 
   if(alpha == 1){
     MLE_res MLE = mmleCpp(X,
@@ -517,12 +611,16 @@ Cstep_res cstepCpp(const arma::cube& X,
                           max_iter_MLE,
                           lambda,
                           true,
-                          1);
+                          1,
+                          tol);
     est.mu = MLE.est.mu;
     est.cov_row = MLE.est.cov_row;
     est.cov_col = MLE.est.cov_col;
     est.cov_row_inv = MLE.est.cov_row_inv;
     est.cov_col_inv = MLE.est.cov_col_inv;
+    h_subset = linspace<uvec>(0, n-1, n); // h = n: all observations
+    h_subset_fit = h_subset;
+    dets(0) = q*log_det_sympd(est.cov_row) + p*log_det_sympd(est.cov_col);
     i = 1;
   } else {
     ////////////////////////
@@ -534,7 +632,7 @@ Cstep_res cstepCpp(const arma::cube& X,
                       (int)est.cov_row_inv.size() != p*p ||
                       (int)est.cov_col_inv.size() != q*q);
     if(!init && check_dim){
-      warning("'init' was set to FALSE and the dimensions of the initial estimators 'est' do not match the dimension of the data 'X'.\nTo avoid an error the 'init' is set to TRUE. Estimators in 'est' will be discarded and properly initialized");
+      warns.push_back("'init' was set to FALSE and the dimensions of the initial estimators 'est' do not match the dimension of the data 'X'.\nTo avoid an error the 'init' is set to TRUE. Estimators in 'est' will be discarded and properly initialized");
       init = TRUE;
     }
     if(init){
@@ -546,8 +644,10 @@ Cstep_res cstepCpp(const arma::cube& X,
           h_init = h_minimal; // the minimal possible h that might still work ---- h will not be smaller since we checked for it above
         }
       }
-      // Sample h elements without replacement
-      h_subset = arma::randperm(n,h);
+      // Sample h elements without replacement (unless given)
+      if(h_subset.n_elem != (arma::uword)h){
+        h_subset = arma::randperm(n,h);
+      }
 
 
       // Use first h_init observations of h_subset to construct initial h-subset
@@ -566,7 +666,8 @@ Cstep_res cstepCpp(const arma::cube& X,
                                 max_iter_MLE,
                                 lambda,
                                 true,
-                                1);
+                                1,
+                                tol);
           conv_crit = false;
           est = MLE.est;
           arma::vec MDs = TensorMMD(X, est.mu, est.cov_row_inv, est.cov_col_inv, true, 1);
@@ -582,6 +683,7 @@ Cstep_res cstepCpp(const arma::cube& X,
     ////////// Main   //////
     ////////////////////////
     bool det_diff_crit = true;
+    h_subset_fit = h_subset;
     while(det_diff_crit && i < max_iter){
       MLE_res MLE = mmleCpp(X.slices(h_subset),
                             cov_row_init,
@@ -592,8 +694,10 @@ Cstep_res cstepCpp(const arma::cube& X,
                             max_iter_MLE,
                             lambda,
                             true,
-                            1);
+                            1,
+                            tol);
       est = MLE.est;
+      h_subset_fit = h_subset;
       arma::vec MDs = TensorMMD(X, est.mu, est.cov_row_inv, est.cov_col_inv, true);
       arma::uvec MD_order = sort_index(MDs);
       h_subset = MD_order.head(h);
@@ -603,7 +707,7 @@ Cstep_res cstepCpp(const arma::cube& X,
         det_diff_crit = true;
       } else {
         det_diff = dets(i -1) - dets(i); // this is always larger or equal to zero
-        det_diff_crit = det_diff  > 0.001; // while difference between determinants is larger then thresh, continue
+        det_diff_crit = det_diff  > 0.001; // while difference between determinants is larger than thresh, continue
       }
       i++;
     }
@@ -612,9 +716,11 @@ Cstep_res cstepCpp(const arma::cube& X,
   Cstep_res res;
   res.est = est;
   res.det = dets(i-1);
-  res.h_subset = h_subset;
+  res.h_subset = h_subset_fit;
+  res.h_subset_next = h_subset;
   res.dets = dets.head(i);
   res.iterations = i;
+  res.warnings = warns;
 
   return(res);
 }
@@ -625,7 +731,8 @@ Cstep_res cstepCpp(const arma::cube& X,
 //'
 //' This function is part of the FastMMCD algorithm \insertCite{mayrhofer2024}{robustmatrix}.
 //'
-//' @param h_init Integer. Size of initial h-subset. If smaller than 0 (default) size is chosen automatically.
+//' @param h_init Integer. Size of initial h-subset. If smaller than 0 (default) size is chosen automatically
+//' as the minimal size \eqn{\lfloor p/q + q/p \rfloor + 2} that ensures existence and uniqueness of the MLE.
 //' @param init Logical. If TRUE (default) elemental subsets are used to initialize the procedure.
 //' @param max_iter upper limit of C-step iterations (default is 100)
 //' @inheritParams mmcd
@@ -636,9 +743,7 @@ Cstep_res cstepCpp(const arma::cube& X,
 //' \item{\code{cov_col}}{Estimated \eqn{q} times \eqn{q} columnwise covariance matrix.}
 //' \item{\code{cov_row_inv}}{Inverse of \code{cov_row}.}
 //' \item{\code{cov_col_inv}}{Inverse of \code{cov_col}.}
-//' \item{\code{md}}{Squared Mahalanobis distances.}
-//' \item{\code{md_raw}}{Squared Mahalanobis distances based on \emph{raw} MMCD estimators.}
-//' \item{\code{det}}{Value of objective function (determinant of Kronecker product of rowwise and columnwise covariane).}
+//' \item{\code{det}}{Value of objective function (log-determinant of Kronecker product of rowwise and columnwise covariance).}
 //' \item{\code{dets}}{Objective values for the final h-subsets.}
 //' \item{\code{h_subset}}{Final h-subset of \emph{raw} MMCD estimators.}
 //' \item{\code{iterations}}{Number of C-steps.}
@@ -675,21 +780,27 @@ Rcpp::List cstep(const arma::cube& X,
                 const int max_iter = 100,
                 const int max_iter_MLE = 100,
                 const double lambda = 0,
-                const bool adapt_alpha = true
+                const bool adapt_alpha = true,
+                const double tol = 1e-6
 ){
+  check_finite(X);
+  check_alpha(alpha, "cstep");
+  check_diag(diag);
   Cstep_res cstep = cstepCpp(X,
                              alpha,
-                             cov_row_init,
-                             cov_col_init,
-                             weight_mat_row,
-                             weight_mat_col,
+                             opt_square(cov_row_init, X.n_rows, "cov_row_init"),
+                             opt_square(cov_col_init, X.n_cols, "cov_col_init"),
+                             opt_square(weight_mat_row, X.n_rows, "weight_mat_row"),
+                             opt_square(weight_mat_col, X.n_cols, "weight_mat_col"),
                              diag,
                              h_init,
                              init,
                              max_iter,
                              max_iter_MLE,
+                             tol,
                              lambda,
                              adapt_alpha);
+  for(const auto& msg : cstep.warnings) r_warning(msg);
   List res = List::create(Named("mu") = cstep.est.mu,
                           Named("cov_row") = cstep.est.cov_row,
                           Named("cov_col") = cstep.est.cov_col,
@@ -702,27 +813,36 @@ Rcpp::List cstep(const arma::cube& X,
   return(res);
 }
 
+// Raises the unique warnings of the C-steps. Main thread only.
+void emit_warnings(const std::vector<Cstep_res>& res){
+  std::set<std::string> msgs;
+  for(const auto& r : res) msgs.insert(r.warnings.begin(), r.warnings.end());
+  for(const auto& m : msgs) r_warning("mmcd: " + m);
+}
+
 //' The Matrix Minimum Covariance Determinant (MMCD) Estimator
 //'
 //' \code{mmcd} computes the robust MMCD estimators of location and covariance for matrix-variate data
 //' using the FastMMCD algorithm \insertCite{mayrhofer2024}{robustmatrix}.
 //'
 //' @param nsamp number of initial h-subsets (default is 500).
-//' @param alpha numeric parameter between 0.5 (default) and 1. Controls the size \eqn{h \approx alpha * n} of the h-subset over which the determinant is minimized.
+//' @param alpha numeric parameter in \eqn{(0, 1]}, default 0.5. Controls the size \eqn{h \approx alpha * n} of the h-subset over which the determinant is minimized.
+//' Values below 0.5 are allowed but give a warning, since the h-subset may then contain less than half of the observations.
+//' If \code{alpha = 1}, no observations are trimmed and the maximum likelihood estimators (see \code{\link{mmle}}) are returned.
 //' @param max_iter_cstep upper limit of C-step iterations (default is 100)
 //' @param max_iter_MLE upper limit of MLE iterations (default is 100)
 //' @param max_iter_cstep_init upper limit of C-step iterations for initial h-subsets (default is 2)
 //' @param max_iter_MLE_init upper limit of MLE iterations for initial h-subsets (default is 2)
 //' @param nmini for \eqn{n > 2*nmini} the algorithm splits the data into smaller subsets with at least \code{nmini} samples for initialization (default is 300)
-//' @param nsub_pop for \eqn{n > 2*nmini} a subpopulation of \eqn{\min(n,nsub\_pop)} samples is divided into \eqn{k = floor(\min(n,nsub\_pop)/nmini)} subsets  for initialization (default is 1500)
+//' @param nsub_pop for \eqn{n > 2*nmini} a subpopulation of \eqn{\min(n,nsub\_pop)} samples is divided into \eqn{k = floor(\min(n,nsub\_pop)/nmini)} subsets for initialization (default is 1500)
 //' @param adapt_alpha Logical. If TRUE (default) alpha is adapted to take the dimension of the data into account.
 //' @param reweight Logical. If TRUE (default) the reweighted MMCD estimators are computed.
 //' @param scale_consistency Character. Either "quant" (default) or "mmd_med". If "quant", the consistency factor is chosen to achieve consistency under the matrix normal distribution.
 //' If "mmd_med", the consistency factor is chosen based on the Mahalanobis distances of the observations.
 //' @param outlier_quant numeric parameter between 0 and 1. Chi-square quantile used in the reweighting step.
 //' @param nthreads Integer. If 1 (default), all computations are carried out sequentially.
-//' If larger then 1, C-steps are carried out in parallel using \code{nthreads} threads.
-//' If < 0, all possible threads are used.
+//' If larger than 1, C-steps are carried out in parallel using \code{nthreads} threads.
+//' If <= 0, all available threads are used.
 //' @param display_progress Logical. If TRUE, progress bars are shown. Default is FALSE.
 //' @inheritParams mmle
 //'
@@ -734,12 +854,12 @@ Rcpp::List cstep(const arma::cube& X,
 //' \item{\code{cov_col_inv}}{Inverse of \code{cov_col}.}
 //' \item{\code{md}}{Squared Mahalanobis distances.}
 //' \item{\code{md_raw}}{Squared Mahalanobis distances based on \emph{raw} MMCD estimators.}
-//' \item{\code{det}}{Value of objective function (determinant of Kronecker product of rowwise and columnwise covariane).}
+//' \item{\code{det}}{Value of objective function (log-determinant of Kronecker product of rowwise and columnwise covariance).}
 //' \item{\code{alpha}}{The (adjusted) value of alpha used to determine the size of the h-subset.}
 //' \item{\code{consistency_factors}}{Consistency factors for raw and reweighted MMCD estimators.}
 //' \item{\code{dets}}{Objective values for the final h-subsets.}
-//' \item{\code{best_i}}{ID of subset with best objective.}
-//' \item{\code{h_subset}}{Final h-subset of \emph{raw} MMCD estimators.}
+//' \item{\code{best_i}}{Index of the final h-subset with the best objective in \code{dets} and \code{iterations}.}
+//' \item{\code{h_subset}}{Final h-subset of \emph{raw} MMCD estimators, i.e. the observations they are computed from.}
 //' \item{\code{h_subset_reweighted}}{Final h-subset of \emph{reweighted} MMCD estimators.}
 //' \item{\code{iterations}}{Number of C-steps.}
 //' \item{\code{dets_init_first}}{Objective values for the \code{nsamp} initial h-subsets after \code{max_iter_cstep_init} C-steps.}
@@ -750,7 +870,8 @@ Rcpp::List cstep(const arma::cube& X,
 //' \insertCite{Rousseeuw1985,Rousseeuw1999}{robustmatrix} to the matrix-variate setting.
 //' It looks for the \eqn{h} observations, \eqn{h = \alpha * n}, whose covariance matrix has the smallest determinant.
 //' The FastMMCD algorithm is used for computation and is described in detail in \insertCite{mayrhofer2024}{robustmatrix}.
-//' NOTE: The procedure depends on \emph{random} initial subsets. Currently setting a seed is only possible if \code{nthreads = 1}.
+//' NOTE: The procedure depends on \emph{random} initial subsets. They are drawn with R's random number generator before the
+//' parallel computations, so results are reproducible with \code{set.seed()} and do not depend on \code{nthreads}.
 //'
 //' @references
 //' \insertAllCited{}
@@ -792,15 +913,25 @@ Rcpp::List mmcd(const arma::cube& X,
                 const int nsub_pop = 1500,
                 const bool adapt_alpha = true,
                 const bool reweight = true,
-                const std::string scale_consistency = "quant",
+                std::string scale_consistency = "quant",
                 const double outlier_quant = 0.975,
                 int nthreads = 1,
-                const bool display_progress = false){
+                const bool display_progress = false,
+                const double tol = 1e-6){
   std::vector<std::string> errors;
 
-  if(alpha < 0.5){
-    stop("'alpha' must be between 0.5 and 1");
+  check_finite(X);
+  check_alpha(alpha, "mmcd");
+  check_diag(diag);
+  if(scale_consistency != "quant" && scale_consistency != "mmd_med"){
+    r_warning("scale_consistency must be either 'quant' (default) or 'mmd_med', other values are replaced by the default.");
+    scale_consistency = "quant";
   }
+  // optional matrices as arma::mat, used in the OpenMP loops
+  const arma::mat row_init = opt_square(cov_row_init, X.n_rows, "cov_row_init"),
+                  col_init = opt_square(cov_col_init, X.n_cols, "cov_col_init"),
+                  w_row = opt_square(weight_mat_row, X.n_rows, "weight_mat_row"),
+                  w_col = opt_square(weight_mat_col, X.n_cols, "weight_mat_col");
 
   const int n = X.n_slices;
   const int p = X.n_rows;
@@ -811,25 +942,55 @@ Rcpp::List mmcd(const arma::cube& X,
 
   // int h_minimal = ceil(std::max(pDq,qDp)) + 1;
   int h_smallest = floor(pDq + qDp) + 2;
-  int h = floor(alpha*(float)n);
+  int h = h_from_alpha(alpha, n);
+  const double alpha_in = alpha;
 
   // Adapting alpha to obtain maximum breakdown point for alpha = 0.5
   if(adapt_alpha){
     int h_max_bp = floor((n + h_smallest)/2);
     h = floor(2*(float)h_max_bp - (float)n + 2*((float)n-(float)h_max_bp)*alpha);
-    alpha = (float)h/(float)n;
+    alpha = (double)h/(double)n;
   }
 
+  if(n < h_smallest){
+    stop(tfm::format("n = %d observations, but mmcd() needs at least floor(p/q + q/p) + 2 = %d.", n, h_smallest));
+  }
   if(h_smallest > h){
-    stop({"At least h >= ceil(p/q + q/p) + 2 = " + std::to_string((int)h_smallest) +
-      " samples are needed in h-subset to ensure convergence of the mmcd algorithm and uniqueness of the estimators.\n"});
+    stop(tfm::format("h = %d observations in the h-subset (alpha = %g, n = %d), but mmcd() needs at least "
+                     "floor(p/q + q/p) + 2 = %d. Increase alpha.", h, alpha_in, n, h_smallest));
   }
+  // alpha on m observations, at least h_smallest of them (subsets of stages 1 and 2)
+  auto alpha_on = [&](const int m){ return std::max(alpha, (double)h_smallest/(double)m); };
 
 
-  if(nthreads < 0){
-    nthreads = std::thread::hardware_concurrency();
+  nthreads = n_threads(nthreads);
+
+  // alpha = 1 (h = n): the MMCD estimator is the MLE; no reweighting or consistency scaling.
+  if(h >= n){
+    MLE_res MLE = mmleCpp(X, row_init, col_init, w_row, w_col,
+                          diag, max_iter_MLE, lambda, false, nthreads, tol);
+    arma::vec MDs_mle = TensorMMD(X, MLE.est.mu, MLE.est.cov_row_inv, MLE.est.cov_col_inv, true, nthreads);
+    double det_mle = q*log_det_sympd(MLE.est.cov_row) + p*log_det_sympd(MLE.est.cov_col);
+    arma::uvec all_obs = linspace<uvec>(1, n, n);
+    return List::create(Named("mu") = MLE.est.mu,
+                        Named("cov_row") = MLE.est.cov_row,
+                        Named("cov_col") = MLE.est.cov_col,
+                        Named("cov_row_inv") = MLE.est.cov_row_inv,
+                        Named("cov_col_inv") = MLE.est.cov_col_inv,
+                        Named("md") = MDs_mle,
+                        Named("md_raw") = MDs_mle,
+                        Named("det") = det_mle,
+                        Named("alpha") = 1.0,
+                        Named("consistency_factors") = arma::vec({1.0, 1.0}),
+                        Named("dets") = arma::vec({det_mle}),
+                        Named("best_i") = 1,
+                        Named("h_subset") = all_obs,
+                        Named("h_subset_reweighted") = all_obs,
+                        Named("iterations") = arma::uvec(1, arma::fill::zeros),
+                        Named("dets_init_first") = arma::vec(),
+                        Named("subsets_first") = Rcpp::List(),
+                        Named("dets_init_second") = arma::vec());
   }
-
 
   arma::uvec population = linspace<uvec>(0, n-1, n); // Create a vector containing elements from 1 to n
   int nn; // size of subpopulation
@@ -880,7 +1041,14 @@ Rcpp::List mmcd(const arma::cube& X,
 
   if(display_progress) Rcout << "(1/3) Progress on elemental h-subsets \n";
   Progress prog_bar1(n_subsets*n_samp_init, display_progress);
-  std::vector<unsigned int> seeds(nthreads);
+  // random starts of stage 1, drawn on the main thread in loop order
+  std::vector<arma::uvec> starts_first(n_samp_init*n_subsets);
+  for (int i = 0; i < n_subsets; i++){
+    const int n_sub = subsets_first[i].n_elem;
+    for (int j = 0; j < n_samp_init; j++){
+      starts_first[i * n_samp_init + j] = arma::randperm(n_sub, h_from_alpha(alpha_on(n_sub), n_sub));
+    }
+  }
   #if defined(_OPENMP)
     #pragma omp parallel num_threads(nthreads)
     #pragma omp for collapse(2)
@@ -890,26 +1058,34 @@ Rcpp::List mmcd(const arma::cube& X,
       try{
         if (Progress::check_abort()) continue;
         csteps_init_first[i * n_samp_init + j] = cstepCpp(X.slices(subsets_first[i]),       // X (data)
-                                                          alpha,                            // alpha (percentage of samples in h_subset)
-                                                          cov_row_init,                     // initial cov_row
-                                                          cov_col_init,                     // initial cov_col
-                                                          weight_mat_row,                   // weight matrix for cov_row
-                                                          weight_mat_col,                   // weight matrix for cov_col
+                                                          alpha_on(subsets_first[i].n_elem), // alpha (percentage of samples in h_subset)
+                                                          row_init,                     // initial cov_row
+                                                          col_init,                     // initial cov_col
+                                                          w_row,                   // weight matrix for cov_row
+                                                          w_col,                   // weight matrix for cov_col
                                                           diag,                             // matrices to diag
                                                           -1,                               // h_init (set to -1 to use elemental subsets)
                                                           true,                             // init (use initialization)
                                                           max_iter_cstep_init,              // max_iter
                                                           max_iter_MLE_init,                // max_iter_init
+                                                          tol,                              // tol
                                                           lambda,                           // penalty for MLE
-                                                          false                             // adapting alpha
+                                                          false,                            // adapting alpha
+                                                          Matrix_Est(),                     // no initial estimators
+                                                          starts_first[i * n_samp_init + j] // random start
                                                           );
         dets_init_first(i * n_samp_init + j) = csteps_init_first[i * n_samp_init + j].det;
         prog_bar1.increment();
       } catch (std::exception &e) {
-          errors.push_back(e.what());
+        #if defined(_OPENMP)
+          #pragma omp critical
+        #endif
+        errors.push_back(e.what());
       }
     }
   }
+  if (Progress::check_abort()) throw Rcpp::internal::InterruptedException(); // R interrupt, raised after the threads finished
+  emit_warnings(csteps_init_first);
   for (int i = 0; i < n_subsets; i++){
     arma::uvec dets_init_first_ordered = i * n_samp_init + sort_index(dets_init_first.subvec(i * n_samp_init, (i+1) * n_samp_init - 1));
     best_iter_init_first = join_cols(best_iter_init_first,dets_init_first_ordered.head(min(10,n_samp_init)));
@@ -939,24 +1115,25 @@ Rcpp::List mmcd(const arma::cube& X,
       if (Progress::check_abort()) continue;
       arma::uvec h_subset_init_second;
       if(n > 2*nmini){
-        int h_init_second = floor(alpha*(float)nn);
+        int h_init_second = h_from_alpha(alpha_on(nn), nn);
         arma::vec MDs_init_second = TensorMMD(X.slices(sub_population), csteps_init_first[best_iter_init_first(i)].est.mu, csteps_init_first[best_iter_init_first(i)].est.cov_row_inv, csteps_init_first[best_iter_init_first(i)].est.cov_col_inv, true, 1);
         arma::uvec MD_order_init_second = sort_index(MDs_init_second);
         h_subset_init_second = MD_order_init_second.head(h_init_second);
       } else {
-        h_subset_init_second = csteps_init_first[best_iter_init_first(i)].h_subset;
+        h_subset_init_second = csteps_init_first[best_iter_init_first(i)].h_subset_next;
       }
       csteps_init_second[i] = cstepCpp(X.slices(sub_population),                            // X (data)
-                                       alpha,                                               // alpha (percentage of samples in h_subset)
-                                       cov_row_init,                                        // initial cov_row
-                                       cov_col_init,                                        // initial cov_col
-                                       weight_mat_row,                                      // weight matrix for cov_row
-                                       weight_mat_col,                                      // weight matrix for cov_col
+                                       alpha_on(nn),                                        // alpha (percentage of samples in h_subset)
+                                       row_init,                                        // initial cov_row
+                                       col_init,                                        // initial cov_col
+                                       w_row,                                      // weight matrix for cov_row
+                                       w_col,                                      // weight matrix for cov_col
                                        diag,                                                // matrices to diag
                                        -1,                                                  // h_init (will be ignored since we provide initial estimators in 'est')
                                        false,                                               // init (use initialization)
                                        max_iter_cstep_init,                                 // max_iter
                                        max_iter_MLE_init,                                   // max_iter_init
+                                       tol,                                                 // tol
                                        lambda,                                              // penalty for MLE
                                        false,                                               // adapting alpha
                                        csteps_init_first[best_iter_init_first(i)].est,      // initial estimators
@@ -965,9 +1142,14 @@ Rcpp::List mmcd(const arma::cube& X,
       dets_init_second(i) = csteps_init_second[i].det;
       prog_bar2.increment();
     } catch (std::exception &e) {
+      #if defined(_OPENMP)
+        #pragma omp critical
+      #endif
       errors.push_back(e.what());
     }
   }
+  if (Progress::check_abort()) throw Rcpp::internal::InterruptedException(); // R interrupt, raised after the threads finished
+  emit_warnings(csteps_init_second);
   arma::uvec dets_init_second_ordered = sort_index(dets_init_second);
   best_iter_init_second = dets_init_second_ordered.head(min(10,(int)dets_init_second.size()));
   if (!errors.empty()) {
@@ -982,7 +1164,7 @@ Rcpp::List mmcd(const arma::cube& X,
   dets.zeros(best_iter_init_second.size());
   iterations.zeros(best_iter_init_second.size());
 
-  if(display_progress) Rcout << "(3/3) Prgoress on final h-subsets \n";
+  if(display_progress) Rcout << "(3/3) Progress on final h-subsets \n";
   Progress prog_bar3((int)best_iter_init_second.size(), display_progress);
   #if defined(_OPENMP)
     #pragma omp parallel num_threads(nthreads)
@@ -997,19 +1179,20 @@ Rcpp::List mmcd(const arma::cube& X,
         arma::uvec MD_order_init_final = sort_index(MDs_init_final);
         h_subset_init_final = MD_order_init_final.head(h);
       } else {
-        h_subset_init_final = csteps_init_second[best_iter_init_second(i)].h_subset;
+        h_subset_init_final = csteps_init_second[best_iter_init_second(i)].h_subset_next;
       }
       csteps[i] = cstepCpp(X,                                                           // X (data)
                            alpha,                                                       // alpha (percentage of samples in h_subset)
-                           cov_row_init,                                                // initial cov_row
-                           cov_col_init,                                                // initial cov_col
-                           weight_mat_row,                                              // weight matrix for cov_row
-                           weight_mat_col,                                              // weight matrix for cov_col
+                           row_init,                                                // initial cov_row
+                           col_init,                                                // initial cov_col
+                           w_row,                                              // weight matrix for cov_row
+                           w_col,                                              // weight matrix for cov_col
                            diag,                                                        // matrices to diag
                            -1,                                                          // h_init (will be ignored since we provide initial estimators in 'est')
                            false,                                                       // init (use initialization)
                            max_iter_cstep,                                              // max_iter
                            max_iter_MLE,                                                // max_iter_init
+                           tol,                                                         // tol
                            lambda,                                                      // penalty for MLE
                            false,                                                       // adapting alpha
                            csteps_init_second[best_iter_init_second(i)].est,            // initial estimators
@@ -1019,9 +1202,14 @@ Rcpp::List mmcd(const arma::cube& X,
       iterations(i) = csteps[i].iterations;
       prog_bar3.increment();
     } catch (std::exception &e) {
+      #if defined(_OPENMP)
+        #pragma omp critical
+      #endif
       errors.push_back(e.what());
     }
   }
+  if (Progress::check_abort()) throw Rcpp::internal::InterruptedException(); // R interrupt, raised after the threads finished
+  emit_warnings(csteps);
   if (!errors.empty()) {
     for (const auto& msg : errors) Rcpp::Rcout << msg << "\n";
     stop("mmcd error in final c-steps");
@@ -1048,18 +1236,19 @@ Rcpp::List mmcd(const arma::cube& X,
   if(reweight){
     h_subset_reweighted = find(MDs < R::qchisq(outlier_quant, p*q, true, false));
 
-    // ensure that the reweighted estimator has positive weights for at least as many observations as are contained in the h-subsets.
+    // Reweight only if >= h observations get positive weight (for alpha = 0.5 the condition of the MMCD paper).
     if(h_subset_reweighted.size() >= csteps[best_i].h_subset.size()){
       MLE_res MLE = mmleCpp(X.slices(h_subset_reweighted),
-                            cov_row_init,
-                            cov_col_init,
-                            weight_mat_row,
-                            weight_mat_col,
+                            row_init,
+                            col_init,
+                            w_row,
+                            w_col,
                             diag,
                             max_iter_MLE,
                             lambda,
                             true,
-                            1);
+                            1,
+                            tol);
       est = MLE.est;
 
       // scale for consistency AGAIN in case of matrix normal distribution
@@ -1068,7 +1257,7 @@ Rcpp::List mmcd(const arma::cube& X,
         double alpha1 = (float)h_subset_reweighted.size()/(float)n;
         scale_factor_reweighted = alpha1/R::pgamma(R::qchisq(alpha1,p*q, true, false)/2, (float)p*(float)q/2 + 1, 1, true, false); //gamma distribution is the same as chi-square in this case
       } else if(scale_consistency.compare("mmd_med") == 0){
-        scale_factor_reweighted = median(MDs)/R::qchisq(0.5, p*q, true, false);
+        scale_factor_reweighted = median(MDs_reweighted)/R::qchisq(0.5, p*q, true, false);
       }
       est.cov_row *= scale_factor_reweighted; //just multiply cov_row (not cov_col) since we need to scale the Kronecker product [Omega (x) Sigma]
       est.cov_row_inv /= scale_factor_reweighted;
@@ -1098,7 +1287,7 @@ Rcpp::List mmcd(const arma::cube& X,
                           Named("alpha") = alpha,
                           Named("consistency_factors") = scale_factors,
                           Named("dets") = dets,
-                          Named("best_i") = best_i,
+                          Named("best_i") = best_i + 1, // 1-based index into dets and iterations
                           Named("h_subset") = csteps[best_i].h_subset + 1,
                           Named("h_subset_reweighted") = h_subset_reweighted + 1,
                           Named("iterations") = iterations,

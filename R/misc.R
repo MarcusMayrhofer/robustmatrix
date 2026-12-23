@@ -2,7 +2,7 @@
 #'
 #' @param p number of rows.
 #' @param q number of columns.
-#' @param n_subsets number of elemental h-substs (default is 500).
+#' @param n_subsets number of elemental h-subsets (default is 500).
 #' @param contamination level of contamination (default is 0.5).
 #'
 #' @return Probability of obtaining at least one clean h-subset in the \code{\link{mmcd}} function.

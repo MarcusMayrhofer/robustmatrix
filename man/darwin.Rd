@@ -13,13 +13,15 @@ The observed parameters are:
   \item{Air Time}
   \item{Paper Time}
   \item{Mean Speed on paper}
+  \item{Mean Speed in air}
   \item{Mean Acceleration on paper}
   \item{Mean Acceleration in air}
   \item{Mean Jerk on paper}
+  \item{Mean Jerk in air}
   \item{Pressure Mean}
   \item{Pressure Variance}
   \item{Generalization of the Mean Relative Tremor (GMRT) on paper}
-  \item{GMTR in air}
+  \item{GMRT in air}
   \item{Mean GMRT}
   \item{Pendowns Number}
   \item{Max X Extension}

@@ -19,7 +19,7 @@ rmatnorm(n, mu = NULL, cov_row, cov_col, sqrt = FALSE)
 If TRUE \code{cov_row} and \code{cov_col} are supposed to contain the square root of the rowwise and columnwise covariance matrices, respectively.}
 }
 \value{
-If \eqn{n = 1} a matrix with \eqn{p} rows and \eqn{q} columns, o
+If \eqn{n = 1} a matrix with \eqn{p} rows and \eqn{q} columns,
 otherwise a 3d array of dimensions \eqn{(p,q,n)} with a sample in each slice.
 }
 \description{

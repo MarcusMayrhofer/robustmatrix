@@ -15,7 +15,7 @@ Observed parameters are monthly averages of
   \item{temperature (T)}
   \item{proportion of solid precipitation (SP)}
 }
-from 1891 to 2022.
+from 1887 to 2022.
 }
 \source{
 Datasource: GeoSphere Austria - \url{https://data.hub.geosphere.at}

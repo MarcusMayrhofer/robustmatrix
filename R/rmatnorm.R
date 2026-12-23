@@ -6,7 +6,7 @@
 #' @param cov_col a \eqn{q \times q} positive-definite symmetric matrix specifying the columnwise covariance matrix
 #' @param sqrt Logical. FALSE by default.
 #' If TRUE \code{cov_row} and \code{cov_col} are supposed to contain the square root of the rowwise and columnwise covariance matrices, respectively.
-#' @return If \eqn{n = 1} a matrix with \eqn{p} rows and \eqn{q} columns, o
+#' @return If \eqn{n = 1} a matrix with \eqn{p} rows and \eqn{q} columns,
 #' otherwise a 3d array of dimensions \eqn{(p,q,n)} with a sample in each slice.
 #' @export
 #'
@@ -31,8 +31,8 @@ rmatnorm <- function(n, mu = NULL, cov_row, cov_col, sqrt = FALSE){
     cov_row_eigen <- eigen(cov_row)
     cov_col_eigen <- eigen(cov_col)
 
-    cov_row_sqrt <- cov_row_eigen$vectors %*% diag(sqrt(cov_row_eigen$values)) %*% t(cov_row_eigen$vectors)
-    cov_col_sqrt <- cov_col_eigen$vectors %*% diag(sqrt(cov_col_eigen$values)) %*% t(cov_col_eigen$vectors)
+    cov_row_sqrt <- cov_row_eigen$vectors %*% diag(sqrt(cov_row_eigen$values), nrow = p) %*% t(cov_row_eigen$vectors)
+    cov_col_sqrt <- cov_col_eigen$vectors %*% diag(sqrt(cov_col_eigen$values), nrow = q) %*% t(cov_col_eigen$vectors)
   }
 
   X_sample <- array(dim = c(p,q,n))

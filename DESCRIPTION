@@ -1,7 +1,7 @@
 Package: robustmatrix
 Type: Package
 Title: Robust Matrix-Variate Parameter Estimation
-Version: 0.1.5
+Version: 0.2.0
 Authors@R: 
    c(
    person(given = "Marcus", family = "Mayrhofer", email = "marcus.mayrhofer@tuwien.ac.at", role = c("aut", "cre")),
@@ -9,16 +9,37 @@ Authors@R:
    person(given = "Peter", family = "Filzmoser", role = c("aut"))
    )
 Maintainer: Marcus Mayrhofer <marcus.mayrhofer@tuwien.ac.at>
-Description: Robust covariance estimation for matrix-valued data and data with Kronecker-covariance structure using the Matrix Minimum Covariance Determinant (MMCD) estimators and outlier explanation using and Shapley values. 
+Description: Robust covariance estimation for matrix-valued data and data with Kronecker-covariance structure using the Matrix Minimum Covariance Determinant (MMCD) estimators and outlier explanation using Shapley values. 
 License: GPL-3
+URL: https://github.com/MarcusMayrhofer/robustmatrix
+BugReports: https://github.com/MarcusMayrhofer/robustmatrix/issues
 Encoding: UTF-8
 LazyData: true
-LinkingTo: Rcpp, RcppArmadillo, RcppProgress
-Imports: Rcpp, stats, Rdpack
-Suggests: knitr, rmarkdown, roxygen2, gridExtra, dplyr, forcats,
-        ggnewscale, ggplot2, ggrepel, tibble, tidyr
+LinkingTo: 
+  Rcpp,
+  RcppArmadillo,
+  RcppProgress
+Imports: 
+    Rcpp,
+    stats,
+    Rdpack
+Suggests:
+    knitr,
+    rmarkdown,
+    roxygen2,
+    gridExtra,
+    dplyr,
+    forcats,
+    ggnewscale,
+    ggplot2,
+    ggrepel,
+    tibble,
+    tidyr,
+    testthat (>= 3.0.0)
 RoxygenNote: 7.3.3
+Config/testthat/edition: 3
 Repository: CRAN
 RdMacros: Rdpack
 VignetteBuilder: knitr
-Depends: R (>= 4.0.0)
+Depends: 
+    R (>= 4.0.0)

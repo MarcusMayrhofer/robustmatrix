@@ -1,7 +1,7 @@
 #' Outlier explanation based on Shapley values for matrix-variate data
 #'
 #' \code{matrixShapley} decomposes the squared matrix Mahalanobis distance (\code{\link{mmd}}) into additive outlyingness contributions of
-#' the rows, columns, or cell of a matrix \insertCite{mayrhofer2023multivariate,mayrhofer2024}{robustmatrix}.
+#' the rows, columns, or cells of a matrix \insertCite{mayrhofer2023multivariate,mayrhofer2024}{robustmatrix}.
 #'
 #' @param type Character. Either "row", "col", or "cell" (default) to compute rowwise, columnwise, or cellwise Shapley values.
 #' @inheritParams mmd
@@ -35,7 +35,7 @@
 #' # For plots and more details see vignette("MMCD_examples").
 matrixShapley <- function(X, mu = NULL, cov_row, cov_col, inverted = FALSE, type = "cell"){
   if(is.null(mu)){
-    mu <- array(0, dim = dim(X))
+    mu <- matrix(0, nrow = dim(X)[1], ncol = dim(X)[2])
   }
   if(inverted){
     cov_row_inv <- cov_row

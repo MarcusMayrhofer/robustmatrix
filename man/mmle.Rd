@@ -2,7 +2,7 @@
 % Please edit documentation in R/RcppExports.R
 \name{mmle}
 \alias{mmle}
-\title{Maximum Likelihood Estimation for Matrix Normal Distribtuion}
+\title{Maximum Likelihood Estimation for Matrix Normal Distribution}
 \usage{
 mmle(
   X,
@@ -14,7 +14,8 @@ mmle(
   max_iter = 100L,
   lambda = 0,
   silent = FALSE,
-  nthreads = 1L
+  nthreads = 1L,
+  tol = 1e-06
 )
 }
 \arguments{
@@ -22,23 +23,38 @@ mmle(
 
 \item{cov_row_init}{matrix. Initial \code{cov_row} \eqn{p \times p} matrix, must be a positive definite symmetric matrix. Identity by default.}
 
-\item{cov_col_init}{matrix. Initial \code{cov_col} \eqn{p \times p} matrix, must be a positive definite symmetric matrix. Identity by default.}
+\item{cov_col_init}{matrix. Initial \code{cov_col} \eqn{q \times q} matrix, must be a positive definite symmetric matrix. Identity by default.}
 
-\item{weight_mat_row}{\eqn{p \times p} matrix. Weights applied to \code{cov_row} by elementwise multiplication, must be a positive definite symmetric matrix. \code{NULL} by default and not used.}
+\item{weight_mat_row}{\eqn{p \times p} matrix or \code{NULL} (default, no weighting). In each flip-flop
+iteration, the estimate of \code{cov_row} is multiplied elementwise with this matrix (ignored if
+\code{diag} is \code{"row"} or \code{"both"}). It must be symmetric and positive semidefinite with a positive
+diagonal, so that the weighted estimate stays positive definite. For example, a 0/1 matrix that is block
+diagonal with blocks of ones (possibly after permuting rows and columns) sets the covariances between the
+blocks to zero; the update is then the MLE under this block structure.}
 
-\item{weight_mat_col}{\eqn{q \times q} matrix. Weights applied to \code{cov_col} by elementwise multiplication, must be a positive definite symmetric matrix. \code{NULL} by default and not used.}
+\item{weight_mat_col}{\eqn{q \times q} matrix or \code{NULL} (default, no weighting). In each flip-flop
+iteration, the estimate of \code{cov_col} is multiplied elementwise with this matrix (ignored if
+\code{diag} is \code{"col"} or \code{"both"}). It must be symmetric and positive semidefinite with a positive
+diagonal, so that the weighted estimate stays positive definite. For example, a 0/1 matrix that is block
+diagonal with blocks of ones (possibly after permuting rows and columns) sets the covariances between the
+blocks to zero; the update is then the MLE under this block structure.}
 
 \item{diag}{Character. If "none" (default) all entries of \code{cov_row} and \code{cov_col} are estimated. If either "both", "row", or "col" only the diagonal entries of the respective matrices are estimated.}
 
 \item{max_iter}{upper limit of iterations.}
 
-\item{lambda}{a smooting parameter for the rowwise and columnwise covariance matrices.}
+\item{lambda}{a smoothing parameter for the rowwise and columnwise covariance matrices.}
 
 \item{silent}{Logical. If FALSE (default) warnings and errors are printed.}
 
 \item{nthreads}{Integer. If 1 (default), all computations are carried out sequentially.
-If larger then 1, matrix multiplication in the flip-flop algorithm is carried out in parallel using \code{nthreads} threads. Be aware of the overhead of parallelization for small matrices and or small sample sizes.
-If < 0, all possible threads are used.}
+If larger than 1, matrix multiplication in the flip-flop algorithm is carried out in parallel using \code{nthreads} threads. Be aware of the overhead of parallelization for small matrices and/or small sample sizes.
+If <= 0, all available threads are used.}
+
+\item{tol}{convergence tolerance of the flip-flop algorithm (default 1e-6). The iterations stop once the relative change
+of \eqn{K} = \code{cov_col} \eqn{\otimes} \code{cov_row} between two successive iterations,
+\eqn{\|K_{old}^{-1/2} K K_{old}^{-1/2} - I\|_F / \sqrt{pq}}, is below \code{tol}, or after \code{max_iter} iterations.
+This criterion does not depend on the scale of the data or on linear transformations of its rows and columns.}
 }
 \value{
 A list containing the following:
@@ -47,7 +63,7 @@ A list containing the following:
 \item{\code{cov_col}}{Estimated \eqn{q} times \eqn{q} columnwise covariance matrix.}
 \item{\code{cov_row_inv}}{Inverse of \code{cov_row}.}
 \item{\code{cov_col_inv}}{Inverse of \code{cov_col}.}
-\item{\code{norm}}{Frobenius norm of squared differences between covariance matrices in final iteration.}
+\item{\code{norm}}{Relative change of \code{cov_col} \eqn{\otimes} \code{cov_row} in the last iteration (see \code{tol}).}
 \item{\code{iterations}}{Number of iterations of the mmle procedure.}
 }
 \description{

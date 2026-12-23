@@ -1,15 +1,18 @@
+# year of the CRAN publication, else of the build, else the current year
+year <- sub("-.*", "", c(meta[["Date/Publication"]], meta[["Packaged"]], format(Sys.Date()))[1])
+
 citHeader("To cite package 'robustmatrix' in publications, please use:")
 
 bibentry(
   bibtype = "Manual",
   title = "robustmatrix: Robust Matrix-Variate Parameter Estimation",
   author = c(person("Marcus", "Mayrhofer", role = c("aut", "cre")), person("Una", "Radojičić", role = "aut"), person("Peter", "Filzmoser", role = "aut")),
-  year = 2024,
-  note = "R package version 0.1.4",
+  year = year,
+  note = paste("R package version", meta$Version),
   url = "https://CRAN.R-project.org/package=robustmatrix",
-  textVersion = paste("Mayrhofer M, Radojičić U, Filzmoser P (2024).",
+  textVersion = paste(paste0("Mayrhofer M, Radojičić U, Filzmoser P (", year, ")."),
                       "robustmatrix: Robust Matrix-Variate Parameter Estimation",
-                      "R package version 0.1.4.",
+                      paste0("R package version ", meta$Version, "."),
                       "Available at https://CRAN.R-project.org/package=robustmatrix.")
 
 )

@@ -16,7 +16,7 @@
 #'   \item{temperature (T)}
 #'   \item{proportion of solid precipitation (SP)}
 #' }
-#' from 1891 to 2022.
+#' from 1887 to 2022.
 #'
 #' @source Datasource: GeoSphere Austria - \url{https://data.hub.geosphere.at}
 "weather"
@@ -41,13 +41,15 @@
 #'   \item{Air Time}
 #'   \item{Paper Time}
 #'   \item{Mean Speed on paper}
+#'   \item{Mean Speed in air}
 #'   \item{Mean Acceleration on paper}
 #'   \item{Mean Acceleration in air}
 #'   \item{Mean Jerk on paper}
+#'   \item{Mean Jerk in air}
 #'   \item{Pressure Mean}
 #'   \item{Pressure Variance}
 #'   \item{Generalization of the Mean Relative Tremor (GMRT) on paper}
-#'   \item{GMTR in air}
+#'   \item{GMRT in air}
 #'   \item{Mean GMRT}
 #'   \item{Pendowns Number}
 #'   \item{Max X Extension}
